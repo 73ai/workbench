@@ -38,3 +38,59 @@ jobs:
           git add .claude-plugin/plugin.json .claude-plugin/marketplace.json
           git commit -m "chore: bump version to ${{ steps.version.outputs.VERSION }}"
           git push
+
+
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Build and package
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          name="workbench_${version}_${GOOS}_${GOARCH}"
+          go build -trimpath -ldflags "-s -w" -o workbench ./cmd/workbench
+          tar -czf "${name}.tar.gz" workbench
+          echo "ARCHIVE=${name}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Upload archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ARCHIVE" --clobber
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --pattern "workbench_${version}_*.tar.gz"
+          sha256sum workbench_${version}_*.tar.gz > "workbench_${version}_checksums.txt"
+          gh release upload "$GITHUB_REF_NAME" "workbench_${version}_checksums.txt" --clobber
